@@ -104,6 +104,8 @@ whitelist = [
   "opendbc/acura_ilx_2016_nidec.dbc",
   "opendbc/honda_civic_ex_2022_can_generated.dbc",
   "opendbc/hyundai_canfd.dbc",
+  "opendbc/hyundai_canfd_radar_210_21f_generated.dbc",
+  "opendbc/hyundai_canfd_radar_3a5_3c4_generated.dbc",
   "opendbc/hyundai_kia_generic.dbc",
   "opendbc/hyundai_kia_mando_front_radar_generated.dbc",
   "opendbc/mazda_2017.dbc",

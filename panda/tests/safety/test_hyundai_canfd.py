@@ -4,7 +4,7 @@ import unittest
 from panda import Panda
 from panda.tests.libpanda import libpanda_py
 import panda.tests.safety.common as common
-from panda.tests.safety.common import CANPackerPanda
+from panda.tests.safety.common import CANPackerPanda, make_msg
 from panda.tests.safety.hyundai_common import HyundaiButtonBase, HyundaiLongitudinalBase
 
 
@@ -251,18 +251,24 @@ class TestHyundaiCanfdHDA2LongEV(HyundaiLongitudinalBase, TestHyundaiCanfdHDA2EV
     return self.packer.make_can_msg_panda("TCS", self.PT_BUS, values)
 
 
-# Tests HDA1 longitudinal for ICE, hybrid, EV
-@parameterized_class([
-  # Camera SCC is the only supported configuration for HDA1 longitudinal, TODO: allow radar SCC
+# Camera SCC is the only supported configuration for HDA1 longitudinal, TODO: allow radar SCC
+HDA1_LONG_PARAMS = [
   {"GAS_MSG": ("ACCELERATOR_BRAKE_ALT", "ACCELERATOR_PEDAL_PRESSED"), "SAFETY_PARAM": Panda.FLAG_HYUNDAI_LONG},
   {"GAS_MSG": ("ACCELERATOR", "ACCELERATOR_PEDAL"), "SAFETY_PARAM": Panda.FLAG_HYUNDAI_LONG | Panda.FLAG_HYUNDAI_EV_GAS},
   {"GAS_MSG": ("ACCELERATOR_ALT", "ACCELERATOR_PEDAL"), "SAFETY_PARAM": Panda.FLAG_HYUNDAI_LONG | Panda.FLAG_HYUNDAI_HYBRID_GAS},
-])
-class TestHyundaiCanfdHDA1Long(HyundaiLongitudinalBase, TestHyundaiCanfdHDA1Base):
+]
 
-  FWD_BLACKLISTED_ADDRS = {2: [0x12a, 0x1e0, 0x1a0]}
 
-  RELAY_MALFUNCTION_ADDRS = {0: (0x12A, 0x1a0)}  # LFA, SCC_CONTROL
+# Tests HDA1 (camera SCC) longitudinal for ICE, hybrid, EV.
+# No ECU is disabled. openpilot replaces LFA, LFAHDA_CLUSTER and SCC_CONTROL. The camera's ADRV_0x160
+# (FCA/AEB status) is forwarded to the car, so factory FCA status and warnings are kept; it is neither
+# blocked nor checked for relay malfunction. Whether camera AEB braking survives replacing SCC_CONTROL is unverified
+class TestHyundaiCanfdHDA1LongBase(HyundaiLongitudinalBase, TestHyundaiCanfdHDA1Base):
+
+  FWD_BLACKLISTED_ADDRS = {2: [0x12a, 0x1e0, 0x1a0]}  # LFA, LFAHDA_CLUSTER, SCC_CONTROL
+
+  # LFA, SCC_CONTROL. LFAHDA_CLUSTER (0x1e0) is blocked but not relay-checked here (newer opendbc also checks it)
+  RELAY_MALFUNCTION_ADDRS = {0: (0x12A, 0x1a0)}
 
   DISABLED_ECU_UDS_MSG = (0x730, 1)
   DISABLED_ECU_ACTUATION_MSG = (0x1a0, 0)
@@ -273,14 +279,17 @@ class TestHyundaiCanfdHDA1Long(HyundaiLongitudinalBase, TestHyundaiCanfdHDA1Base
 
   @classmethod
   def setUpClass(cls):
-    if cls.__name__ == "TestHyundaiCanfdHDA1Long":
+    if cls.__name__ in ("TestHyundaiCanfdHDA1LongBase", "TestHyundaiCanfdHDA1Long", "TestHyundaiCanfdHDA1LongAltButtons"):
       cls.safety = None
       raise unittest.SkipTest
+
+  def _safety_param(self):
+    return Panda.FLAG_HYUNDAI_CAMERA_SCC | self.SAFETY_PARAM
 
   def setUp(self):
     self.packer = CANPackerPanda("hyundai_canfd")
     self.safety = libpanda_py.libpanda
-    self.safety.set_safety_hooks(Panda.SAFETY_HYUNDAI_CANFD, Panda.FLAG_HYUNDAI_CAMERA_SCC | self.SAFETY_PARAM)
+    self.safety.set_safety_hooks(Panda.SAFETY_HYUNDAI_CANFD, self._safety_param())
     self.safety.init_tests()
 
     # FrogPilot variables
@@ -297,11 +306,63 @@ class TestHyundaiCanfdHDA1Long(HyundaiLongitudinalBase, TestHyundaiCanfdHDA1Base
   def test_tester_present_allowed(self):
     pass
 
+  def test_camera_adrv_0x160_forwarded(self):
+    """
+      The camera's ADRV_0x160 (FCA/AEB status) is forwarded camera -> car, openpilot is not allowed
+      to send its own on any bus, and seeing it on the car side does not trigger a relay malfunction.
+      Of the camera's longitudinal messages only SCC_CONTROL is replaced.
+    """
+    adrv_0x160 = 0x160
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, adrv_0x160))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, adrv_0x160))
+
+    for controls_allowed in (False, True):
+      self.safety.set_controls_allowed(controls_allowed)
+      for bus in range(4):
+        for length in (8, 16):
+          self.assertFalse(self._tx(make_msg(bus, adrv_0x160, length)), f"{bus=} {length=}")
+
+    for bus in range(3):
+      self._rx(make_msg(bus, adrv_0x160, 16))
+      self.assertFalse(self.safety.get_relay_malfunction(), f"{bus=}")
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, adrv_0x160))
+
+    # SCC_CONTROL: the camera's is blocked, openpilot's is allowed
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x1a0))
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._accel_msg(0)))
+
   # FrogPilot variables
   def _acc_state_msg(self, on):
     values = {"ACCEnable": int(not on)}
 
     return self.packer.make_can_msg_panda("TCS", self.PT_BUS, values)
+
+
+@parameterized_class(HDA1_LONG_PARAMS)
+class TestHyundaiCanfdHDA1Long(TestHyundaiCanfdHDA1LongBase):
+  pass
+
+
+# camera SCC cars with CRUISE_BUTTONS_ALT, e.g. a non-HDA2 Ioniq 5 with alpha longitudinal (EV: safetyParam 45)
+@parameterized_class(HDA1_LONG_PARAMS)
+class TestHyundaiCanfdHDA1LongAltButtons(TestHyundaiCanfdHDA1LongBase):
+
+  def _safety_param(self):
+    return Panda.FLAG_HYUNDAI_CANFD_ALT_BUTTONS | super()._safety_param()
+
+  def _button_msg(self, buttons, main_button=0, bus=None):
+    values = {
+      "CRUISE_BUTTONS": buttons,
+      "ADAPTIVE_CRUISE_MAIN_BTN": main_button,
+    }
+    return self.packer.make_can_msg_panda("CRUISE_BUTTONS_ALT", self.PT_BUS, values)
+
+  # FrogPilot variables
+  def _lkas_press_msg(self, pressed):
+    values = {"LFA_BTN": pressed}
+
+    return self.packer.make_can_msg_panda("CRUISE_BUTTONS_ALT", self.PT_BUS, values)
 
 
 # FrogPilot tests

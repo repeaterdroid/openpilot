@@ -77,6 +77,10 @@ const CanMsg HYUNDAI_CANFD_HDA2_LONG_TX_MSGS[] = {
   {0x1DA, 1, 32}, // ADRV_0x1da
 };
 
+// Used for all non-HDA2 modes (radar SCC and camera SCC, stock and openpilot longitudinal).
+// openpilot always replaces LFA and LFAHDA_CLUSTER; with camera SCC longitudinal it also replaces
+// SCC_CONTROL (CRUISE_INFO) and no ECU is disabled.
+// ADRV_0x160 is intentionally not listed: openpilot can't send it and the camera's (FCA/AEB status) is forwarded
 const CanMsg HYUNDAI_CANFD_HDA1_TX_MSGS[] = {
   {0x12A, 0, 16}, // LFA
   {0x1A0, 0, 32}, // CRUISE_INFO
@@ -280,6 +284,8 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
     }
   }
 
+  // on non-HDA2, LFAHDA_CLUSTER (0x1e0) is blocked in the fwd hook but not checked here
+  // (newer opendbc also checks it for relay malfunction)
   const int steer_addr = hyundai_canfd_hda2 ? hyundai_canfd_hda2_get_lkas_addr() : 0x12a;
   bool stock_ecu_detected = (addr == steer_addr) && (bus == 0);
   if (hyundai_longitudinal) {
@@ -378,6 +384,8 @@ static int hyundai_canfd_fwd_hook(int bus_num, int addr) {
     bool is_lfahda_msg = ((addr == 0x1e0) && !hyundai_canfd_hda2);
 
     // CRUISE_INFO for non-HDA2, we send our own longitudinal commands
+    // the camera's ADRV_0x160 (FCA/AEB status) is not blocked, so factory FCA status and warnings are kept.
+    // whether camera AEB braking survives replacing SCC_CONTROL is unverified
     bool is_scc_msg = ((addr == 0x1a0) && hyundai_longitudinal && !hyundai_canfd_hda2);
 
     bool block_msg = is_lkas_msg || is_lfa_msg || is_lfahda_msg || is_scc_msg;

@@ -109,6 +109,10 @@ class HyundaiFlags(IntFlag):
 
   MIN_STEER_32_MPH = 2 ** 23
 
+  # Dynamic flags: camera SCC CAN-FD cars whose front radar sends object tracks on A-CAN (see RADAR_TRACKS_PLATFORMS)
+  CANFD_RADAR_TRACKS = 2 ** 24  # 0x210-0x21F family, two tracks per message
+  CANFD_RADAR_TRACKS_3A5 = 2 ** 25  # set with CANFD_RADAR_TRACKS: 0x3A5-0x3C4 family, one track per message
+
 class HyundaiFrogPilotFlags(IntFlag):
   CAN_LFA_BTN = 1
   LKAS12 = 2
@@ -770,6 +774,23 @@ EV_CAR = CAR.with_flags(HyundaiFlags.EV)
 LEGACY_SAFETY_MODE_CAR = CAR.with_flags(HyundaiFlags.LEGACY)
 
 UNSUPPORTED_LONGITUDINAL_CAR = CAR.with_flags(HyundaiFlags.LEGACY) | CAR.with_flags(HyundaiFlags.UNSUPPORTED_LONGITUDINAL)
+
+# Camera SCC CAN-FD platforms whose front radar track family and LAT_DIST sign were checked against the camera's lead
+# on a route (ported from sunnypilot; its KIA_K4_2025, HYUNDAI_KONA_2ND_GEN, HYUNDAI_SONATA_2024, KIA_K5_2025 and
+# KIA_SORENTO_2024 platforms do not exist here). Tracks are only used when the camera does SCC (no HDA II).
+# sunnypilot also lists KIA_CARNIVAL_4TH_GEN, which it reaches only by switching radar SCC ccNC cars to camera SCC;
+# that switch is not ported, so the radar SCC Carnival here could never use tracks and is left out.
+RADAR_TRACKS_PLATFORMS = {
+  CAR.HYUNDAI_TUCSON_4TH_GEN,
+  CAR.HYUNDAI_SANTA_CRUZ_1ST_GEN,
+  CAR.KIA_SPORTAGE_5TH_GEN,
+  CAR.KIA_EV6,
+  CAR.GENESIS_GV60_EV_1ST_GEN,
+  CAR.HYUNDAI_IONIQ_5,
+  CAR.HYUNDAI_IONIQ_6,
+  CAR.KIA_NIRO_EV_2ND_GEN,
+  CAR.KIA_NIRO_HEV_2ND_GEN,
+}
 
 # FrogPilot variables
 CRUISE_STANDBY_LFA_BUTTON_CAR = {CAR.HYUNDAI_SONATA, CAR.HYUNDAI_SONATA_HYBRID}

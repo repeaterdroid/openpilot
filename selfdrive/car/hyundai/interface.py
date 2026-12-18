@@ -4,7 +4,7 @@ from openpilot.selfdrive.car.hyundai.hyundaicanfd import CanBus
 from openpilot.selfdrive.car.hyundai.values import HyundaiFlags, CAR, DBC, CANFD_CAR, CAMERA_SCC_CAR, CANFD_RADAR_SCC_CAR, \
                                          CANFD_UNSUPPORTED_LONGITUDINAL_CAR, EV_CAR, HYBRID_CAR, LEGACY_SAFETY_MODE_CAR, \
                                          UNSUPPORTED_LONGITUDINAL_CAR, Buttons
-from openpilot.selfdrive.car.hyundai.radar_interface import RADAR_START_ADDR
+from openpilot.selfdrive.car.hyundai.radar_interface import RADAR_START_ADDR, get_radar_tracks_flags
 from openpilot.selfdrive.car import create_button_events, get_safety_config
 from openpilot.selfdrive.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.car.disable_ecu import disable_ecu
@@ -57,6 +57,10 @@ class CarInterface(CarInterfaceBase):
             ret.flags |= HyundaiFlags.CANFD_ALT_GEARS.value
         if candidate not in CANFD_RADAR_SCC_CAR:
           ret.flags |= HyundaiFlags.CANFD_CAMERA_SCC.value
+          # the front radar's object tracks on A-CAN, while the camera does SCC and no ECU is disabled
+          ret.flags |= get_radar_tracks_flags(candidate, fingerprint[CAN.ACAN], car_fw)
+          if ret.flags & HyundaiFlags.CANFD_RADAR_TRACKS:
+            ret.radarUnavailable = False
     else:
       # TODO: detect EV and hybrid
       if candidate in HYBRID_CAR:
@@ -87,6 +91,10 @@ class CarInterface(CarInterfaceBase):
         ret.longitudinalTuning.kpV = [0.1]
         ret.longitudinalTuning.kiV = [0.0]
       ret.experimentalLongitudinalAvailable = candidate not in (CANFD_UNSUPPORTED_LONGITUDINAL_CAR | CANFD_RADAR_SCC_CAR)
+      # camera SCC long disables no ECU, so a radar that refuses the disable (CANFD_NO_RADAR_DISABLE) does not block it.
+      # Not for docs: without FW they see every CAN-FD car as camera SCC, but these platforms are documented with HDA II
+      if ret.flags & HyundaiFlags.CANFD_CAMERA_SCC and ret.flags & HyundaiFlags.CANFD_NO_RADAR_DISABLE and not docs:
+        ret.experimentalLongitudinalAvailable = True
     else:
       if frogpilot_toggles.old_long_api:
         ret.longitudinalTuning.deadzoneBP = [0.]
@@ -155,6 +163,7 @@ class CarInterface(CarInterfaceBase):
 
   @staticmethod
   def init(CP, logcan, sendcan):
+    # camera SCC: no ECU is disabled, so the camera keeps its FCA and the radar keeps sending tracks
     if CP.openpilotLongitudinalControl and not (CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value):
       addr, bus = 0x7d0, 0
       if CP.flags & HyundaiFlags.CANFD_HDA2.value:
