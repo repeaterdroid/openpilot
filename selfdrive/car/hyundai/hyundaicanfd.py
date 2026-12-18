@@ -95,6 +95,8 @@ def create_acc_cancel(packer, CP, CAN, cruise_info_copy):
       "ZEROS_9",
       "CRUISE_STANDSTILL",
       "ZEROS_5",
+      "ObjGap",
+      "ZEROS_11",
       "DISTANCE_SETTING",
       "VSetDis",
     ]}
@@ -121,7 +123,7 @@ def create_lfahda_cluster(packer, CAN, enabled, lane_keep_active):
   return packer.make_can_msg("LFAHDA_CLUSTER", CAN.ECAN, values)
 
 
-def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_override, set_speed, hud_control):
+def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_override, set_speed, hud_control, camera_scc=False):
   jerk = 5
   jn = jerk / 50
   if not enabled or gas_override:
@@ -148,6 +150,14 @@ def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_ov
     "SET_ME_TMP_64": 0x64,
     "DISTANCE_SETTING": hud_control.leadDistanceBars,
   }
+
+  # values the camera's own SCC_CONTROL carries; on camera SCC only SCC_CONTROL is replaced, the camera's ADRV_0x160 (FCA) is forwarded.
+  # ObjGap stays 0 (no lead icon gap): the lead distance does not reach the CarController here
+  if camera_scc:
+    values.update({
+      "TARGET_DISTANCE": 204.6,  # no target distance line
+      "ZEROS_6": 0x100,
+    })
 
   return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values)
 
