@@ -26,7 +26,9 @@ class DRIVER_MONITOR_SETTINGS:
     self._AWARENESS_TIME = 30. # passive wheeltouch total timeout
     self._AWARENESS_PRE_TIME_TILL_TERMINAL = 15.
     self._AWARENESS_PROMPT_TIME_TILL_TERMINAL = 6.
-    self._DISTRACTED_TIME = 11. # active monitoring total timeout
+    # hkg-radar fork: less sensitive driver monitoring (stock: 11 s). Silent 'Pay Attention' after 8 s of continuous
+    # distraction, audible alarm after 10 s, 'DISENGAGE IMMEDIATELY' at 16 s
+    self._DISTRACTED_TIME = 16. # active monitoring total timeout
     self._DISTRACTED_PRE_TIME_TILL_TERMINAL = 8.
     self._DISTRACTED_PROMPT_TIME_TILL_TERMINAL = 6.
 
@@ -42,14 +44,15 @@ class DRIVER_MONITOR_SETTINGS:
     self._EE_THRESH21 = 0.01
     self._EE_THRESH22 = 0.35
 
-    self._POSE_PITCH_THRESHOLD = 0.3133
-    self._POSE_PITCH_THRESHOLD_SLACK = 0.3237
+    # hkg-radar fork: all head-pose (pitch/yaw) thresholds 30% more relaxed than stock
+    self._POSE_PITCH_THRESHOLD = 0.4073  # stock 0.3133
+    self._POSE_PITCH_THRESHOLD_SLACK = 0.4208  # stock 0.3237
     self._POSE_PITCH_THRESHOLD_STRICT = self._POSE_PITCH_THRESHOLD
-    self._POSE_YAW_THRESHOLD = 0.4020
-    self._POSE_YAW_THRESHOLD_SLACK = 0.5042
+    self._POSE_YAW_THRESHOLD = 0.5226  # stock 0.4020
+    self._POSE_YAW_THRESHOLD_SLACK = 0.6555  # stock 0.5042
     self._POSE_YAW_THRESHOLD_STRICT = self._POSE_YAW_THRESHOLD
     self._PITCH_NATURAL_OFFSET = 0.029 # initial value before offset is learned
-    self._PITCH_NATURAL_THRESHOLD = 0.449
+    self._PITCH_NATURAL_THRESHOLD = 0.5837  # stock 0.449
     self._YAW_NATURAL_OFFSET = 0.097 # initial value before offset is learned
     self._PITCH_MAX_OFFSET = 0.124
     self._PITCH_MIN_OFFSET = -0.0881

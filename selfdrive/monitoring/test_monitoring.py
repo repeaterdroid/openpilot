@@ -138,7 +138,9 @@ class TestMonitoring:
   # engaged, invisible driver, down to orange, driver touches wheel; then down to orange again, driver appears
   #  - both actions should clear the alert, but momentary appearance should not
   def test_sometimes_transparent_commuter(self):
-    _visible_time = np.random.choice([0.5, 10])
+    # a momentary appearance scales with the distraction timeout (0.5 s at stock's 11 s), since awareness recovers per step change
+    _momentary_time = round(np.ceil(round(0.5 * dm_settings._DISTRACTED_TIME / 11. / DT_DMON, 6)) * DT_DMON, 2)
+    _visible_time = np.random.choice([_momentary_time, 10])
     ds_vector = always_no_face[:]*2
     interaction_vector = always_false[:]*2
     ds_vector[int((2*INVISIBLE_SECONDS_TO_ORANGE+1)/DT_DMON):int((2*INVISIBLE_SECONDS_TO_ORANGE+1+_visible_time)/DT_DMON)] = \
@@ -148,7 +150,7 @@ class TestMonitoring:
     assert len(events[int(INVISIBLE_SECONDS_TO_ORANGE*0.5/DT_DMON)]) == 0
     assert events[int((INVISIBLE_SECONDS_TO_ORANGE-0.1)/DT_DMON)].names[0] == EventName.promptDriverUnresponsive
     assert len(events[int((INVISIBLE_SECONDS_TO_ORANGE+0.1)/DT_DMON)]) == 0
-    if _visible_time == 0.5:
+    if _visible_time == _momentary_time:
       assert events[int((INVISIBLE_SECONDS_TO_ORANGE*2+1-0.1)/DT_DMON)].names[0] == EventName.promptDriverUnresponsive
       assert events[int((INVISIBLE_SECONDS_TO_ORANGE*2+1+0.1+_visible_time)/DT_DMON)].names[0] == EventName.preDriverUnresponsive
     elif _visible_time == 10:
