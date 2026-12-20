@@ -18,11 +18,11 @@ Ecu = car.CarParams.Ecu
 # torque learner all work on stock's torque scale, so commands keep that scale (an actuators.steer of 1.0 is still 270,
 # whether the hack is on or not) and the hack only raises the ceiling, above 1.0. With the ceiling as the scale instead,
 # every command was up to 42% stronger than the controller and the learned torque values expected, so steering
-# oscillated once a turn needed more than stock, and the learned values no longer fit.
+# oscillated once a turn needed more than stock, and the learned values no longer fit. Everything else, the ramp rates
+# included, is stock's, so steering is as smooth as stock and only goes further.
 CANFD_STEER_TORQUE_SCALE = 270
-TORQUE_HACK_STEER_MAX_BP = [9., 11.]  # m/s, blended so the ceiling does not step at 11 m/s
+TORQUE_HACK_STEER_MAX_BP = [9., 11.]  # m/s, blended so the ceiling does not step; at 11 m/s it is the panda's high speed limit
 TORQUE_HACK_STEER_MAX_V = [384, 330]
-TORQUE_HACK_LOW_SPEED = 11.  # m/s, below it torque may ramp a little faster than stock
 
 
 def torque_hack_steer_max(v_ego_raw: float) -> int:
@@ -52,14 +52,9 @@ class CarControllerParams:
       self.STEER_MAX = torque_hack_steer_max(vEgoRaw)
       self.STEER_DRIVER_ALLOWANCE = 350
       self.STEER_THRESHOLD = 350
-      # stock's ramp rates at speed. Below 11 m/s a little quicker than stock, for tight turns: a faster ramp (it was 10)
-      # let the torque swing back and forth in turns that needed more than stock
-      if vEgoRaw < TORQUE_HACK_LOW_SPEED:
-        self.STEER_DELTA_UP = 3
-        self.STEER_DELTA_DOWN = 5
-      else:
-        self.STEER_DELTA_UP = 2
-        self.STEER_DELTA_DOWN = 3
+      # stock's ramp rates at every speed (the hack's low speed ramp of 10 let the torque swing back and forth in hard turns)
+      self.STEER_DELTA_UP = 2
+      self.STEER_DELTA_DOWN = 3
       self.STEER_DRIVER_MULTIPLIER = 2
     elif CP.carFingerprint in CANFD_CAR:
       self.STEER_MAX = 270
