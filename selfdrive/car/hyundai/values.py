@@ -2,6 +2,8 @@ import re
 from dataclasses import dataclass, field
 from enum import Enum, IntFlag
 
+import numpy as np
+
 from cereal import car
 from panda.python import uds
 from openpilot.common.conversions import Conversions as CV
@@ -10,6 +12,26 @@ from openpilot.selfdrive.car.docs_definitions import CarFootnote, CarHarness, Ca
 from openpilot.selfdrive.car.fw_query_definitions import FwQueryConfig, Request, p16
 
 Ecu = car.CarParams.Ecu
+
+# FrogPilot "Taco Bell Run" Torque Hack on CAN FD: more steering torque than stock in hard turns, up to the panda's Taco
+# limits (384 while both wheel speeds are under 13 m/s, else 330). The lateral controllers, the NNFF models and the live
+# torque learner all work on stock's torque scale, so commands keep that scale (an actuators.steer of 1.0 is still 270,
+# whether the hack is on or not) and the hack only raises the ceiling, above 1.0. With the ceiling as the scale instead,
+# every command was up to 42% stronger than the controller and the learned torque values expected, so steering
+# oscillated once a turn needed more than stock, and the learned values no longer fit.
+CANFD_STEER_TORQUE_SCALE = 270
+TORQUE_HACK_STEER_MAX_BP = [9., 11.]  # m/s, blended so the ceiling does not step at 11 m/s
+TORQUE_HACK_STEER_MAX_V = [384, 330]
+TORQUE_HACK_LOW_SPEED = 11.  # m/s, below it torque may ramp a little faster than stock
+
+
+def torque_hack_steer_max(v_ego_raw: float) -> int:
+  return int(np.interp(v_ego_raw, TORQUE_HACK_STEER_MAX_BP, TORQUE_HACK_STEER_MAX_V))
+
+
+def torque_hack_steer_max_ratio(v_ego_raw: float) -> float:
+  # the Torque Hack's ceiling on stock's torque scale, for the lateral controllers
+  return torque_hack_steer_max(v_ego_raw) / CANFD_STEER_TORQUE_SCALE
 
 
 class CarControllerParams:
@@ -25,17 +47,17 @@ class CarControllerParams:
     self.STEER_THRESHOLD = 150
     self.STEER_STEP = 1  # 100 Hz
 
-    if CP.carFingerprint in CANFD_CAR and frogpilot_toggles and frogpilot_toggles.taco_tune_hacks:
-      if vEgoRaw < 11.:
-        self.STEER_MAX = 384
-        self.STEER_DRIVER_ALLOWANCE = 350
-        self.STEER_THRESHOLD = 350
-        self.STEER_DELTA_UP = 10
-        self.STEER_DELTA_DOWN = 10
+    torque_hack = CP.carFingerprint in CANFD_CAR and bool(frogpilot_toggles and frogpilot_toggles.taco_tune_hacks)
+    if torque_hack:
+      self.STEER_MAX = torque_hack_steer_max(vEgoRaw)
+      self.STEER_DRIVER_ALLOWANCE = 350
+      self.STEER_THRESHOLD = 350
+      # stock's ramp rates at speed. Below 11 m/s a little quicker than stock, for tight turns: a faster ramp (it was 10)
+      # let the torque swing back and forth in turns that needed more than stock
+      if vEgoRaw < TORQUE_HACK_LOW_SPEED:
+        self.STEER_DELTA_UP = 3
+        self.STEER_DELTA_DOWN = 5
       else:
-        self.STEER_MAX = 330
-        self.STEER_DRIVER_ALLOWANCE = 350
-        self.STEER_THRESHOLD = 350
         self.STEER_DELTA_UP = 2
         self.STEER_DELTA_DOWN = 3
       self.STEER_DRIVER_MULTIPLIER = 2
@@ -63,6 +85,9 @@ class CarControllerParams:
     # Default for most HKG
     else:
       self.STEER_MAX = 384
+
+    # torque of an actuators.steer of 1.0
+    self.STEER_TORQUE_SCALE = CANFD_STEER_TORQUE_SCALE if torque_hack else self.STEER_MAX
 
 
 class HyundaiFlags(IntFlag):

@@ -1714,13 +1714,14 @@ class FrogPilotVariables:
       return function
     return BUTTON_FUNCTIONS["NOTHING"]
 
-  def torque_cache_matches(self, version):
+  def torque_cache_matches(self, version, torque_hack):
     msg_bytes = self.params.get("CarParamsPrevRoute")
     if not msg_bytes:
       return False
 
     with car.CarParams.from_bytes(msg_bytes) as prev_CP, car.CarParams.from_bytes(self.params.get("CarParams")) as CP:
-      return torqued.TorqueEstimator.get_restore_key(None, prev_CP, version) == torqued.TorqueEstimator.get_restore_key(None, CP, torqued.VERSION)
+      return torqued.TorqueEstimator.get_restore_key(None, prev_CP, version) == \
+             torqued.TorqueEstimator.get_restore_key(None, CP, torqued.learner_version(torque_hack))
 
   def update(self, holiday_theme="stock", started=False):
     default = params_default
@@ -1816,7 +1817,7 @@ class FrogPilotVariables:
     if msg_bytes:
       with log.Event.from_bytes(msg_bytes) as evt:
         live_lat_accel_factor = evt.liveTorqueParameters.latAccelFactorFiltered
-        toggle.liveValid = evt.liveTorqueParameters.liveValid and (msg_bytes != self.drive_start_torque_cache or self.torque_cache_matches(evt.liveTorqueParameters.version))
+        toggle.liveValid = evt.liveTorqueParameters.liveValid and (msg_bytes != self.drive_start_torque_cache or self.torque_cache_matches(evt.liveTorqueParameters.version, torqued.torque_hack_active(CP, FPCP)))
     else:
       live_lat_accel_factor = 0.0
       toggle.liveValid = False
