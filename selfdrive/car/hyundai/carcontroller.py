@@ -67,7 +67,7 @@ class CarController(CarControllerBase):
       self.params = CS.params
 
     # steering torque
-    new_steer = int(round(actuators.steer * self.params.STEER_MAX))
+    new_steer = int(round(actuators.steer * self.params.STEER_TORQUE_SCALE))
     apply_steer = apply_driver_steer_torque_limits(new_steer, self.apply_steer_last, CS.out.steeringTorque, self.params)
 
     # FrogPilot variables
@@ -180,7 +180,7 @@ class CarController(CarControllerBase):
         can_sends.append(hyundaican.create_frt_radar_opt(self.packer))
 
     new_actuators = actuators.as_builder()
-    new_actuators.steer = apply_steer / self.params.STEER_MAX
+    new_actuators.steer = apply_steer / self.params.STEER_TORQUE_SCALE
     new_actuators.steerOutputCan = apply_steer
     new_actuators.accel = accel
 

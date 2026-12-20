@@ -3,13 +3,14 @@ import numpy as np
 from collections import deque, defaultdict
 
 import cereal.messaging as messaging
-from cereal import car, log
+from cereal import car, custom, log
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.vehicle_model import ACCELERATION_DUE_TO_GRAVITY
 from openpilot.selfdrive.locationd.helpers import PointBuckets, ParameterEstimator
+from panda import Panda
 
 from openpilot.frogpilot.common import frogpilot_variables
 
@@ -33,8 +34,25 @@ STEER_BUCKET_BOUNDS = [(-0.5, -0.3), (-0.3, -0.2), (-0.2, -0.1), (-0.1, 0), (0, 
 MIN_BUCKET_POINTS = np.array([100, 300, 500, 500, 500, 500, 300, 100])
 MIN_ENGAGE_BUFFER = 2  # secs
 
-VERSION = 1  # bump this to invalidate old parameter caches
+VERSION = 2  # bump this to invalidate old parameter caches
 ALLOWED_CARS = ['toyota', 'hyundai']
+
+# FrogPilot "Taco Bell Run" Torque Hack: values learned with the hack on and with it off are cached under different versions,
+# so turning the hack on or off makes the learner start from scratch. VERSION 2 drops values learned before the hack kept
+# stock's torque scale (see CANFD_STEER_TORQUE_SCALE in selfdrive/car/hyundai/values.py)
+TORQUE_HACK_VERSION_OFFSET = 1000
+
+
+def torque_hack_active(CP, FPCP) -> bool:
+  # the Torque Hack as the panda runs it this drive, Hyundai CAN FD only (the flag's bit means other things on other cars)
+  if not len(CP.safetyConfigs) or not len(FPCP.safetyConfigs):
+    return False
+  return CP.safetyConfigs[-1].safetyModel == car.CarParams.SafetyModel.hyundaiCanfd and \
+         bool(FPCP.safetyConfigs[-1].safetyParam & Panda.FLAG_HYUNDAI_TACO_TUNE_HACK)
+
+
+def learner_version(torque_hack: bool) -> int:
+  return VERSION + TORQUE_HACK_VERSION_OFFSET if torque_hack else VERSION
 
 
 def slope2rot(slope):
@@ -52,7 +70,8 @@ class TorqueBuckets(PointBuckets):
 
 
 class TorqueEstimator(ParameterEstimator):
-  def __init__(self, CP, decimated=False):
+  def __init__(self, CP, decimated=False, torque_hack=False):
+    self.version = learner_version(torque_hack)
     self.hist_len = int(HISTORY / DT_MDL)
     self.lag = 0.0
     if decimated:
@@ -102,7 +121,7 @@ class TorqueEstimator(ParameterEstimator):
           cache_ltp = log_evt.liveTorqueParameters
         with car.CarParams.from_bytes(params_cache) as msg:
           cache_CP = msg
-        if self.get_restore_key(cache_CP, cache_ltp.version) == self.get_restore_key(CP, VERSION):
+        if self.get_restore_key(cache_CP, cache_ltp.version) == self.get_restore_key(CP, self.version):
           if cache_ltp.liveValid:
             initial_params = {
               'latAccelFactor': cache_ltp.latAccelFactorFiltered,
@@ -187,7 +206,7 @@ class TorqueEstimator(ParameterEstimator):
     msg = messaging.new_message('liveTorqueParameters')
     msg.valid = valid
     liveTorqueParameters = msg.liveTorqueParameters
-    liveTorqueParameters.version = VERSION
+    liveTorqueParameters.version = self.version
     liveTorqueParameters.useParams = self.use_params
 
     # Calculate raw estimates when possible, only update filters when enough points are gathered
@@ -228,12 +247,14 @@ def main(demo=False):
                            ignore_alive=['frogpilotPlan'], ignore_valid=['frogpilotPlan'])
 
   params = Params()
-  with car.CarParams.from_bytes(params.get("CarParams", block=True)) as CP:
-    estimator = TorqueEstimator(CP)
+  with car.CarParams.from_bytes(params.get("CarParams", block=True)) as CP, \
+       custom.FrogPilotCarParams.from_bytes(params.get("FrogPilotCarParams", block=True)) as FPCP:
+    torque_hack = torque_hack_active(CP, FPCP)
+    estimator = TorqueEstimator(CP, torque_hack=torque_hack)
 
     # FrogPilot variables
     if not estimator.filtered_points.is_valid():
-      estimator = TorqueEstimator(CP, decimated=True)
+      estimator = TorqueEstimator(CP, decimated=True, torque_hack=torque_hack)
 
   # FrogPilot variables
   frogpilot_toggles = frogpilot_variables.get_frogpilot_toggles()

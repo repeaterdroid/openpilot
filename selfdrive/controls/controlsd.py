@@ -711,6 +711,7 @@ class Controls:
         lat_delay = self.CP.steerActuatorDelay + frogpilot_variables.LATERAL_DELAY_OFFSET + self.lat_smooth_seconds
 
       actuators.curvature = self.desired_curvature
+      self.LaC.update_steer_max(CS, self.frogpilot_toggles)
       steer, steeringAngleDeg, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
                                                          self.steer_limited_by_safety, self.desired_curvature,
                                                          curvature_limited, lat_delay,
