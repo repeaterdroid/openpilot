@@ -9,7 +9,8 @@ from openpilot.common.params import Params
 from panda import Panda
 from openpilot.selfdrive.car import apply_driver_steer_torque_limits
 from openpilot.selfdrive.car.hyundai.interface import CarInterface
-from openpilot.selfdrive.car.hyundai.values import CAR, CANFD_STEER_TORQUE_SCALE, TORQUE_HACK_STEER_MAX_BP, CarControllerParams, \
+from openpilot.selfdrive.car.hyundai.values import CAR, CANFD_STEER_TORQUE_SCALE, TORQUE_HACK_STEER_DELTA_DOWN_V, TORQUE_HACK_STEER_DELTA_UP_V, \
+                                                   TORQUE_HACK_STEER_MAX_BP, CarControllerParams, torque_hack_steer_deltas, \
                                                    torque_hack_steer_max
 from openpilot.selfdrive.car.tests.test_car_interfaces import TOGGLES
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
@@ -85,18 +86,60 @@ class TestTorqueHackLimits:
       assert params.STEER_DELTA_DOWN >= limits["max_rate_down"]
       assert params.STEER_DRIVER_ALLOWANCE <= limits["driver_torque_allowance"]
 
-  def test_as_smooth_as_stock(self):
-    # only the ceiling differs from stock: same torque scale and ramp rates at every speed (the old low speed ramp of 10
-    # per frame let the torque swing back and forth in hard turns)
+  def test_as_smooth_as_stock_at_speed(self):
+    # from 11 m/s only the ceiling differs from stock: same torque scale and ramp rates
     CP = make_CP()
-    for v in SPEEDS:
+    for v in SPEEDS[SPEEDS >= TORQUE_HACK_STEER_MAX_BP[-1]]:
       hack, stock = CarControllerParams(CP, v, toggles(True)), CarControllerParams(CP, v, toggles(False))
       for key in ("STEER_TORQUE_SCALE", "STEER_DELTA_UP", "STEER_DELTA_DOWN", "STEER_DRIVER_MULTIPLIER", "STEER_DRIVER_FACTOR", "STEER_STEP"):
         assert getattr(hack, key) == getattr(stock, key), key
 
-  def test_torque_changes_no_faster_than_stock(self):
-    # the same requests, through the car controller's limits: the hack's torque never moves faster per frame than stock's,
-    # and is the same as stock's while stock is not at its limit
+  def test_low_speed_ramp(self):
+    # below 11 m/s the torque may ramp faster than stock's, at most 5 per frame (half the hack's original 10, which with
+    # the ceiling as the torque scale let the torque swing back and forth in hard turns), never slower than stock's, and
+    # no faster as the speed rises
+    CP = make_CP()
+    assert TORQUE_HACK_STEER_DELTA_UP_V == [5, 2] and TORQUE_HACK_STEER_DELTA_DOWN_V == [5, 3]
+    last = None
+    for v in SPEEDS:
+      hack, stock = CarControllerParams(CP, v, toggles(True)), CarControllerParams(CP, v, toggles(False))
+      assert (hack.STEER_DELTA_UP, hack.STEER_DELTA_DOWN) == torque_hack_steer_deltas(v)
+      assert all(isinstance(d, int) for d in torque_hack_steer_deltas(v))
+      assert stock.STEER_DELTA_UP <= hack.STEER_DELTA_UP <= 5
+      assert stock.STEER_DELTA_DOWN <= hack.STEER_DELTA_DOWN <= 5
+      if v <= TORQUE_HACK_STEER_MAX_BP[0]:
+        assert (hack.STEER_DELTA_UP, hack.STEER_DELTA_DOWN) == (5, 5)
+      if last is not None:
+        assert hack.STEER_DELTA_UP <= last[0] and hack.STEER_DELTA_DOWN <= last[1]
+      last = (hack.STEER_DELTA_UP, hack.STEER_DELTA_DOWN)
+      for key in ("STEER_TORQUE_SCALE", "STEER_DRIVER_MULTIPLIER", "STEER_DRIVER_FACTOR", "STEER_STEP"):
+        assert getattr(hack, key) == getattr(stock, key), key
+
+  @staticmethod
+  def ramp(params, requests):
+    applied, last = [], 0
+    for request in requests:
+      apply = apply_driver_steer_torque_limits(int(round(request * params.STEER_TORQUE_SCALE)), last, 0, params)
+      apply = clip(apply, -params.STEER_MAX, params.STEER_MAX)
+      applied.append(apply)
+      last = apply
+    return np.array(applied)
+
+  def test_low_speed_turn_in(self):
+    # a tight turn at low speed asks for the ceiling at once (route 00000138: 1.42 at 2.3 m/s, while stock's ramp had the
+    # applied torque at half of it): the hack gets there within 0.8 s, stock's ramp would take 1.9 s
+    CP = make_CP()
+    hack = self.ramp(CarControllerParams(CP, 3., toggles(True)), np.full(300, 384 / 270))
+    stock_ramp = self.ramp(CarControllerParams(CP, 3., toggles(False)), np.full(300, 384 / 270))
+    assert np.argmax(hack >= 384) <= 80
+    assert np.all(np.diff(stock_ramp[:135]) == 2)  # stock (and the hack until this change): 2 per frame
+    # and lets go of it as quickly at the end of the turn
+    release = self.ramp(CarControllerParams(CP, 3., toggles(True)), np.r_[np.full(100, 384 / 270), np.zeros(200)])
+    assert np.argmax(release[100:] == 0) <= 80
+
+  def test_torque_changes_within_ramp(self):
+    # the same requests, through the car controller's limits: the hack's torque never moves faster per frame than its ramp
+    # rates (stock's from 11 m/s), and is the same as stock's while stock is not at its limit and both ramp alike
     CP = make_CP()
     rng = np.random.default_rng(0)
     for v in (3., 10., 25.):
@@ -107,9 +150,11 @@ class TestTorqueHackLimits:
         hack = apply_driver_steer_torque_limits(int(round(request * hack_params.STEER_TORQUE_SCALE)), hack_last, 0, hack_params)
         hack = clip(hack, -hack_params.STEER_MAX, hack_params.STEER_MAX)
         stock = apply_driver_steer_torque_limits(int(round(request * stock_params.STEER_TORQUE_SCALE)), stock_last, 0, stock_params)
-        assert abs(hack - hack_last) <= max(stock_params.STEER_DELTA_UP, stock_params.STEER_DELTA_DOWN)
-        if abs(stock) < stock_params.STEER_MAX and abs(stock_last) < stock_params.STEER_MAX and hack_last == stock_last:
-          assert hack == stock
+        assert abs(hack - hack_last) <= max(hack_params.STEER_DELTA_UP, hack_params.STEER_DELTA_DOWN)
+        if v >= TORQUE_HACK_STEER_MAX_BP[-1]:
+          assert abs(hack - hack_last) <= max(stock_params.STEER_DELTA_UP, stock_params.STEER_DELTA_DOWN)
+          if abs(stock) < stock_params.STEER_MAX and abs(stock_last) < stock_params.STEER_MAX and hack_last == stock_last:
+            assert hack == stock
         hack_last, stock_last = hack, stock
 
 
