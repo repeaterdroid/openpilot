@@ -38,6 +38,19 @@ RADAR_TO_CAMERA = 1.52  # RADAR is ~ 1.5m ahead from center of mesh frame
 # FrogPilot variables
 LEAD_REFLECTION_DISTANCE = 1.5
 
+# Crossing traffic: below V_EGO_STATIONARY the closest radar point in a corridor straight ahead becomes the lead without
+# the model confirming it. A car, cyclist or radar ghost crossing the road ahead sweeps through that corridor, and the
+# planner braked hard for it (route 00000138: a point crossing 10 m ahead at 7 m/s sideways while the car crept at 1 m/s,
+# -3.5 m/s^2 to a stop). A point moving sideways faster than CROSSING_LATERAL_SPEED that is out of the corridor at least
+# CROSSING_CLEAR_MARGIN before the car could get to it is left out. Anything slower (walking pace, and the radar's own
+# noise on leads in the lane, up to ~1.7 m/s in that route), anything with less than LOW_SPEED_LEAD_HISTORY of history and
+# anything the car would reach first is taken as stock takes it.
+LOW_SPEED_LEAD_HALF_WIDTH = 1.0  # m: half-width of the corridor straight ahead
+LOW_SPEED_LEAD_HISTORY = 0.5  # s of yRel each track keeps to measure its lateral speed
+CROSSING_LATERAL_SPEED = 2.0  # m/s: faster than a walk
+CROSSING_CLEAR_MARGIN = 1.0  # s
+CROSSING_MIN_CLOSING_SPEED = 2.0  # m/s: however slowly the car is closing in now, it could be this fast by the time it gets there
+
 
 class KalmanParams:
   def __init__(self, dt: float):
@@ -76,6 +89,7 @@ class Track:
     self.leadRight = False
 
     self.radarfulFilter = FirstOrderFilter(0, 1, self.K_A[0][1])
+    self.y_rel_history: deque[float] = deque(maxlen=round(LOW_SPEED_LEAD_HISTORY / self.K_A[0][1]) + 1)
 
   def update(self, d_rel: float, y_rel: float, v_rel: float, v_lead: float, measured: float):
     # relative values, copy
@@ -84,6 +98,9 @@ class Track:
     self.vRel = v_rel   # REL_SPEED
     self.vLead = v_lead
     self.measured = measured   # measured or estimate
+
+    # FrogPilot variables
+    self.y_rel_history.append(y_rel)
 
     # computed velocity and accelerations
     if self.cnt > 0:
@@ -132,7 +149,28 @@ class Track:
   def potential_low_speed_lead(self, v_ego: float):
     # stop for stuff in front of you and low speed, even without model confirmation
     # Radar points closer than 0.75, are almost always glitches on toyota radars
-    return abs(self.yRel) < 1.0 and (v_ego < V_EGO_STATIONARY) and (0.75 < self.dRel < 25)
+    # FrogPilot: not for traffic crossing ahead that is out of the way before the car can get there
+    return abs(self.yRel) < LOW_SPEED_LEAD_HALF_WIDTH and (v_ego < V_EGO_STATIONARY) and (0.75 < self.dRel < 25) and \
+           not self.crossing_clear_of_path()
+
+  # FrogPilot functions
+  def lateral_speed(self) -> float | None:
+    # least-squares slope of yRel over the last LOW_SPEED_LEAD_HISTORY; None until the track has that much history
+    n = len(self.y_rel_history)
+    if n < self.y_rel_history.maxlen:
+      return None
+    i_mean = (n - 1) / 2
+    y_mean = sum(self.y_rel_history) / n
+    num = sum((i - i_mean) * (y - y_mean) for i, y in enumerate(self.y_rel_history))
+    return num / (n * (n * n - 1) / 12) / self.K_A[0][1]
+
+  def crossing_clear_of_path(self) -> bool:
+    lateral_speed = self.lateral_speed()
+    if lateral_speed is None or abs(lateral_speed) < CROSSING_LATERAL_SPEED:
+      return False
+    time_to_clear = max((math.copysign(LOW_SPEED_LEAD_HALF_WIDTH, lateral_speed) - self.yRel) / lateral_speed, 0.0)
+    time_to_reach = self.dRel / max(-self.vRel, CROSSING_MIN_CLOSING_SPEED)
+    return time_to_clear + CROSSING_CLEAR_MARGIN < time_to_reach
 
   def is_potential_fcw(self, model_prob: float):
     return model_prob > .9
