@@ -18,6 +18,9 @@ SLOWDOWN_RELEASE_PERCENTAGE = 0.75
 
 SPEED_RELEASE_MARGIN = 0.5
 
+# A lead further ahead than the following time plus this many seconds doesn't hide a stop light from detection
+STOP_LIGHT_FAR_LEAD_TIME = 1.0
+
 STOPPING_TIMES = [0.5, 1.5]
 
 class ConditionalExperimentalMode:
@@ -201,6 +204,22 @@ class ConditionalExperimentalMode:
 
     self.slow_lead_detected = self.slow_lead_filter.x >= (1 - frogpilot_variables.THRESHOLD if self.slow_lead_detected else frogpilot_variables.THRESHOLD)
 
+  def lead_explains_slowdown(self, v_ego):
+    # A relevant lead hides the model's stop signal only if it could be the reason for it: close enough to be
+    # followed, or slowing down itself. A far lead that keeps its speed (often one that clears the light before
+    # it turns red) doesn't, so the light still switches on Experimental Mode
+    if not self.frogpilot_planner.lead_relevant:
+      return False
+
+    lead = self.frogpilot_planner.lead_one
+    lead_speed = lead.vLead + min(lead.aLeadK, 0) * frogpilot_variables.PLANNER_TIME / 2
+    following_speed = max(v_ego, frogpilot_variables.CRUISING_SPEED)
+    t_follow = self.frogpilot_planner.frogpilot_following.base_t_follow or frogpilot_variables.MAX_T_FOLLOW
+
+    lead_close = lead.dRel <= STOP_DISTANCE + following_speed * (t_follow + STOP_LIGHT_FAR_LEAD_TIME)
+    lead_slowing = lead_speed <= SLOWDOWN_PERCENTAGE * v_ego
+    return bool(lead_close or lead_slowing)
+
   def stop_sign_and_light(self, v_ego, sm):
     if not sm["frogpilotCarState"].trafficModeEnabled:
       model_times = np.array(sm["modelV2"].velocity.t)
@@ -214,7 +233,7 @@ class ConditionalExperimentalMode:
       self.model_stopping = np.interp(STOPPING_TIMES, model_times, model_velocities).max() < frogpilot_variables.STOPPING_SPEED
 
       self.stop_light_signal = bool(model_slowing or self.model_stopping)
-      self.stop_light_filter.update(self.stop_light_signal and not self.frogpilot_planner.lead_relevant)
+      self.stop_light_filter.update(self.stop_light_signal and not self.lead_explains_slowdown(v_ego))
       self.stop_light_detected = self.stop_light_filter.x >= frogpilot_variables.THRESHOLD
     else:
       self.stop_light_detected = False
