@@ -2082,6 +2082,8 @@ class FrogPilotVariables:
     toggle.deceleration_profile = self.get_value("DecelerationProfile", cast=float, condition=longitudinal_tuning)
     toggle.human_acceleration = self.get_value("HumanAcceleration", condition=longitudinal_tuning)
     toggle.human_following = self.get_value("HumanFollowing", condition=longitudinal_tuning)
+    # smooth cruise and human-like stops on Hyundai/Kia/Genesis CAN FD (selfdrive/car/hyundai/longitudinal_tuning.py)
+    toggle.hyundai_long_tuning = bool(longitudinal_tuning and hyundai_canfd)
     toggle.human_lane_changes = toggle.has_radar and self.get_value("HumanLaneChanges", condition=longitudinal_tuning)
     toggle.lead_detection_probability = self.get_value("LeadDetectionThreshold", cast=float, condition=longitudinal_tuning, conversion=0.01, minimum=0.25, maximum=0.5)
     toggle.taco_tune = self.get_value("TacoTune", condition=longitudinal_tuning)

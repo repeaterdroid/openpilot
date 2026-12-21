@@ -18,6 +18,11 @@ from openpilot.selfdrive.controls.controlsd import LaneChangeDirection, LaneChan
 
 from openpilot.frogpilot.common import frogpilot_variables
 
+try:  # log-only add-on: radard runs without it
+  from openpilot.selfdrive.controls.lib.stationary_lead_shadow import RadardShadowHook
+except Exception:
+  RadardShadowHook = None
+
 # Default lead acceleration decay set to 50% at 1s
 _LEAD_ACCEL_TAU = 1.5
 
@@ -289,6 +294,12 @@ class RadarD:
 
     self.frogpilot_toggles = frogpilot_variables.get_frogpilot_toggles()
 
+    self.stationary_lead_shadow = None
+    try:
+      self.stationary_lead_shadow = RadardShadowHook.create() if RadardShadowHook is not None else None
+    except Exception:
+      cloudlog.exception("radard: stationary_lead_shadow disabled")
+
   def update(self, sm: messaging.SubMaster, rr):
     self.ready = sm.seen['modelV2']
     self.current_time = 1e-9*max(sm.logMonoTime.values())
@@ -366,6 +377,17 @@ class RadarD:
     # Update FrogPilot variables
     self.frogpilot_toggles = frogpilot_variables.get_frogpilot_toggles(sm)
 
+  def update_shadow(self, sm: messaging.SubMaster):
+    # log-only stationary lead detection, run after publishing (in the wait for the next radar frame, so it delays
+    # nothing radard publishes): reads the tracks and a reader of the radarState just published, changes nothing
+    if self.stationary_lead_shadow is None or self.radar_state is None:
+      return
+    try:
+      self.stationary_lead_shadow.update(self.current_time, sm, self.tracks, self.radar_state.as_reader())
+    except Exception:
+      cloudlog.exception("radard: stationary_lead_shadow failed, disabled")
+      self.stationary_lead_shadow = None
+
   def publish(self, pm: messaging.PubMaster, lag_ms: float):
     assert self.radar_state is not None
 
@@ -428,6 +450,8 @@ def main():
     RD.publish(pm, -rk.remaining*1000.0)
 
     rk.monitor_time()
+
+    RD.update_shadow(sm)
 
 
 if __name__ == "__main__":

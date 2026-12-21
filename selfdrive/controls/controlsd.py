@@ -21,6 +21,7 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.selfdrive.car.car_helpers import get_car_interface, get_startup_event
 from openpilot.selfdrive.car.gm.values import CC_ONLY_CAR, GMFlags
+from openpilot.selfdrive.car.hyundai.longitudinal_tuning import stop_intent
 from openpilot.selfdrive.controls.lib.alertmanager import AlertManager, set_offroad_alert
 from openpilot.selfdrive.controls.lib.drive_helpers import ACTIVE_STATES, VCruiseHelper, clip_curvature
 from openpilot.selfdrive.controls.lib.events import Events, ET
@@ -696,6 +697,11 @@ class Controls:
         actuators.accel = float(self.LoC.update_old_long(CC.longActive, CS, long_plan, pid_accel_limits, t_since_plan, self.frogpilot_toggles))
       else:
         actuators.accel = float(self.LoC.update(CC.longActive, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits, self.frogpilot_toggles))
+
+      # FrogPilot variables
+      # Hyundai CAN-FD longitudinal tuning only (nothing else reads actuators.speed): where the planner is heading
+      if getattr(self.frogpilot_toggles, "hyundai_long_tuning", False):
+        actuators.speed = stop_intent(long_plan, self.sm['radarState'].leadOne)
 
       # Steering PID loop and lateral MPC
       # FrogPilot variables
