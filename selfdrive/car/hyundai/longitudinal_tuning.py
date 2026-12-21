@@ -154,6 +154,12 @@ EASE_EXTRA_MAX = 0.4  # m
 BRAKE_GAIN_MAX = 1.3  # at most this much more braking than the command ...
 BRAKE_EXTRA_MAX = 0.5  # m/s^2: ... and at most this much more
 BRAKE_FADE = (0.1, 0.5)  # m/s^2 of braking: no correction below the first, all of it from the second
+# At a crawl, braking harder than a stop needs is the planner reacting to something sudden right in front (route
+# 00000138: radar's low speed override on traffic crossing ahead, -3.05 at 1.1 m/s, sent as -3.5), and the command alone
+# stops the car within a few tens of cm: nothing is added there. Fully below the first speed and from the second braking,
+# none of it above the second speed or below the first braking (stopping's own StopAccel of -2.0 included)
+BRAKE_CRAWL_SPEED = (1.5, 3.0)  # m/s
+BRAKE_CRAWL_HARD = (2.0, 2.5)  # m/s^2 of braking
 BRAKE_LEARN_ACCEL = -0.5  # m/s^2: steady braking: the modelled acceleration at most this ...
 BRAKE_LEARN_JERK = 1.0  # m/s^3: ... changing at most this fast ...
 BRAKE_STEADY_TIME = 0.2  # s: ... for this long, in longcontrol's pid state (not in the eased stop or the hold)
@@ -432,8 +438,9 @@ class StopEasing:
 
 class BrakeCompensation:
   """Braking the car does not deliver: what is sent is the command times gain (BRAKE_GAIN_MAX and BRAKE_EXTRA_MAX at
-  most), faded in over BRAKE_FADE so small commands (cruise, grades) are left alone. Never less braking than the command
-  and nothing at positive accelerations.
+  most), faded in over BRAKE_FADE so small commands (cruise, grades) are left alone, and faded out for braking harder
+  than a stop needs at a crawl (BRAKE_CRAWL_SPEED, BRAKE_CRAWL_HARD). Never less braking than the command and nothing at
+  positive accelerations.
 
   The gain has two parts, both learnt only in steady braking (longcontrol's pid state, the modelled acceleration below
   BRAKE_LEARN_ACCEL and changing slowly for BRAKE_STEADY_TIME; frozen in the eased stop, the hold and at low speed) and
@@ -476,11 +483,12 @@ class BrakeCompensation:
   def gain(self) -> float:
     return float(np.clip(self.learnt_gain + self.trim, 1.0, BRAKE_GAIN_MAX))
 
-  def correct(self, accel: float) -> float:
+  def correct(self, accel: float, v_ego: float) -> float:
     if accel >= 0.0:
       self.saturated = False
       return accel
     fade = float(np.interp(-accel, BRAKE_FADE, [0.0, 1.0]))
+    fade *= 1.0 - float(np.interp(v_ego, BRAKE_CRAWL_SPEED, [1.0, 0.0])) * float(np.interp(-accel, BRAKE_CRAWL_HARD, [0.0, 1.0]))
     corrected = accel * (1.0 + (self.gain - 1.0) * fade)
     limit = max(accel - BRAKE_EXTRA_MAX, CarControllerParams.ACCEL_MIN)
     self.saturated = corrected <= limit or self.gain >= BRAKE_GAIN_MAX
@@ -826,7 +834,7 @@ class LongitudinalTuning:
 
     # the braking the car does not deliver is added to what is sent (not in the hold at standstill). The tuning itself
     # (integrator, band, eased stop, the car's request modelled) stays in terms of the command
-    self.sent_accel = self.actual_accel if self.hold else self.brakes.correct(self.actual_accel)
+    self.sent_accel = self.actual_accel if self.hold else self.brakes.correct(self.actual_accel, v_ego)
     if self.sent_accel < self.brakes.car_sent - FIRM_BRAKE_DONE and not (self.easing.active or self.hold) and \
        (self.firm_braking or self.desired_accel <= BRAKE_PASS_ACCEL):
       # braking passed through as today: what is added for the car's shortfall must not reach the car later than the

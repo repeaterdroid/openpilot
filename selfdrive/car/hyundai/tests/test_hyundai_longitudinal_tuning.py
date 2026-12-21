@@ -1308,6 +1308,28 @@ class TestBrakeCompensation:
       gains.append(tuning.brakes.gain)
     assert max(gains) == pytest.approx(lt.BRAKE_GAIN_MAX)
 
+  def test_nothing_added_for_hard_braking_at_a_crawl(self):
+    brakes = lt.BrakeCompensation()
+    brakes.trim = 0.25
+    assert brakes.gain == pytest.approx(1.25)
+
+    def full(accel):
+      return max(accel * (1.0 + 0.25 * np.interp(-accel, lt.BRAKE_FADE, [0.0, 1.0])), accel - lt.BRAKE_EXTRA_MAX, ACCEL_MIN)
+
+    # route 00000138: radar's low speed override took traffic crossing ahead as the lead, the planner asked -3.05 at
+    # 1.1 m/s and -3.5 was sent. Now the command as is
+    assert brakes.correct(-3.05, 1.1) == pytest.approx(-3.05)
+    # all of it as before for hard braking at speed, and for ordinary braking at a crawl (stopping's StopAccel included)
+    for v in (3.0, 10.0, 25.0):
+      for accel in np.linspace(-3.5, -0.1, 35):
+        assert brakes.correct(accel, v) == pytest.approx(full(accel))
+    for accel in np.linspace(-2.0, -0.1, 20):
+      assert brakes.correct(accel, 0.5) == pytest.approx(full(accel))
+    # in between, never more than before, never less braking than the command
+    for v in np.linspace(0.0, 4.0, 41):
+      for accel in np.linspace(-3.5, -0.1, 35):
+        assert full(accel) - 1e-9 <= brakes.correct(accel, v) <= accel + 1e-9
+
   def test_reset(self):
     # disengage, gas override (brake press disengages) and switching the toggle drop what was learnt
     def learnt():
