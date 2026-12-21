@@ -7,6 +7,7 @@ from panda import ALTERNATIVE_EXPERIENCE
 from openpilot.selfdrive.car import apply_driver_steer_torque_limits, common_fault_avoidance
 from openpilot.selfdrive.car.hyundai import hyundaicanfd, hyundaican
 from openpilot.selfdrive.car.hyundai.hyundaicanfd import CanBus
+from openpilot.selfdrive.car.hyundai.longitudinal_tuning import LongitudinalTuning
 from openpilot.selfdrive.car.hyundai.values import HyundaiFlags, Buttons, CarControllerParams, CANFD_CAR, CAR
 from openpilot.selfdrive.car.interfaces import CarControllerBase
 
@@ -57,6 +58,12 @@ class CarController(CarControllerBase):
     self.apply_steer_last = 0
     self.car_fingerprint = CP.carFingerprint
     self.last_button_frame = 0
+
+    # FrogPilot variables
+    # smooth cruise and human-like stops (longitudinal_tuning.py): CAN-FD openpilot longitudinal, behind the
+    # "Acceleration and Braking" toggle (frogpilot_toggles.hyundai_long_tuning), which can change while driving
+    self.long_tuning = LongitudinalTuning(CP) if CP.carFingerprint in CANFD_CAR and CP.openpilotLongitudinalControl else None
+    self.long_tuning_active = False
 
   def update(self, CC, CS, now_nanos, frogpilot_toggles):
     actuators = CC.actuators
@@ -141,10 +148,13 @@ class CarController(CarControllerBase):
         # Camera SCC: only SCC_CONTROL is replaced, the camera's own ADRV_0x160 (FCA) is forwarded by the panda
         if hda2:
           can_sends.extend(hyundaicanfd.create_adrv_messages(self.packer, self.CAN, self.frame))
+        tuning = self.update_long_tuning(CC, CS, frogpilot_toggles)
+        if tuning is not None:
+          accel = tuning.actual_accel
         if self.frame % 2 == 0:
           can_sends.append(hyundaicanfd.create_acc_control(self.packer, self.CAN, CC.enabled, self.accel_last, accel, stopping, CC.cruiseControl.override,
                                                            set_speed_in_units, hud_control,
-                                                           camera_scc=bool(self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC)))
+                                                           camera_scc=bool(self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC), tuning=tuning))
           self.accel_last = accel
       else:
         # button presses
@@ -186,6 +196,23 @@ class CarController(CarControllerBase):
 
     self.frame += 1
     return new_actuators, can_sends
+
+  def update_long_tuning(self, CC, CS, frogpilot_toggles):
+    # every frame; None when the tuning is off, then SCC_CONTROL is exactly as without it
+    if self.long_tuning is None:
+      return None
+    active = bool(getattr(frogpilot_toggles, "hyundai_long_tuning", False))
+    if active != self.long_tuning_active:
+      # toggled while driving: start clean from the command the car is being sent now, in longcontrol's current state
+      # (not "from off": that would set StopReq at once in the middle of a stop)
+      if active and CC.longActive:
+        self.long_tuning.restart(self.accel_last, CC.actuators.longControlState)
+      else:
+        self.long_tuning.restart()
+      self.long_tuning_active = active
+    if not active:
+      return None
+    return self.long_tuning.update(CC, CS, self.frame, frogpilot_toggles)
 
   def create_button_messages(self, CC: car.CarControl, CS: car.CarState, use_clu11: bool):
     can_sends = []

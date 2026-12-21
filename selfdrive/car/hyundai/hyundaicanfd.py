@@ -1,6 +1,6 @@
 from openpilot.common.numpy_fast import clip
 from openpilot.selfdrive.car import CanBusBase
-from openpilot.selfdrive.car.hyundai.values import HyundaiFlags
+from openpilot.selfdrive.car.hyundai.values import HyundaiFlags, CarControllerParams
 
 
 class CanBus(CanBusBase):
@@ -123,14 +123,23 @@ def create_lfahda_cluster(packer, CAN, enabled, lane_keep_active):
   return packer.make_can_msg("LFAHDA_CLUSTER", CAN.ECAN, values)
 
 
-def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_override, set_speed, hud_control, camera_scc=False):
+def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_override, set_speed, hud_control, camera_scc=False,
+                       tuning=None):
   jerk = 5
   jn = jerk / 50
+  jerk_lower = jerk if enabled else 1
+  jerk_upper = 3.0
   if not enabled or gas_override:
     a_val, a_raw = 0, 0
-  else:
+  elif tuning is None:
     a_raw = accel
     a_val = clip(accel, accel_last - jn, accel_last + jn)
+  else:
+    # FrogPilot longitudinal tuning (longitudinal_tuning.py): the jerk-limited command, its jerk limits and StopReq timing
+    a_val = a_raw = clip(tuning.actual_accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX)
+    jerk_lower, jerk_upper = tuning.jerk_lower, tuning.jerk_upper
+  if tuning is not None:
+    stopping = tuning.stopping
 
   values = {
     "ACCMode": 0 if not enabled else (2 if gas_override else 1),
@@ -139,8 +148,8 @@ def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_ov
     "aReqValue": a_val,
     "aReqRaw": a_raw,
     "VSetDis": set_speed,
-    "JerkLowerLimit": jerk if enabled else 1,
-    "JerkUpperLimit": 3.0,
+    "JerkLowerLimit": jerk_lower,
+    "JerkUpperLimit": jerk_upper,
 
     "ACC_ObjDist": 1,
     "ObjValid": 0,
