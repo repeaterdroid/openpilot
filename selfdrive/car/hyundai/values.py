@@ -18,15 +18,29 @@ Ecu = car.CarParams.Ecu
 # torque learner all work on stock's torque scale, so commands keep that scale (an actuators.steer of 1.0 is still 270,
 # whether the hack is on or not) and the hack only raises the ceiling, above 1.0. With the ceiling as the scale instead,
 # every command was up to 42% stronger than the controller and the learned torque values expected, so steering
-# oscillated once a turn needed more than stock, and the learned values no longer fit. Everything else, the ramp rates
-# included, is stock's, so steering is as smooth as stock and only goes further.
+# oscillated once a turn needed more than stock, and the learned values no longer fit.
+# Below 11 m/s the torque also ramps faster than stock (5 per frame instead of 2 up / 3 down, half the hack's original 10;
+# the panda allows 10 up there): a tight turn at low speed needs its torque within a second, and stock's ramp takes
+# almost 2 s to reach the ceiling. With stock's ramp, route 00000138 had the applied torque up to 0.6 s behind the
+# request on turn-in and never above ~285 in slow turns, so the car turned too little and the driver had to steer in.
+# From 11 m/s up everything but the ceiling is stock's.
 CANFD_STEER_TORQUE_SCALE = 270
 TORQUE_HACK_STEER_MAX_BP = [9., 11.]  # m/s, blended so the ceiling does not step; at 11 m/s it is the panda's high speed limit
 TORQUE_HACK_STEER_MAX_V = [384, 330]
+# ramp rates (torque per 10 ms frame), on the ceiling's breakpoints: above stock's only below 11 m/s, where the panda's low
+# speed limits apply (both wheel speeds under 13 m/s)
+TORQUE_HACK_STEER_DELTA_UP_V = [5, 2]
+TORQUE_HACK_STEER_DELTA_DOWN_V = [5, 3]
 
 
 def torque_hack_steer_max(v_ego_raw: float) -> int:
   return int(np.interp(v_ego_raw, TORQUE_HACK_STEER_MAX_BP, TORQUE_HACK_STEER_MAX_V))
+
+
+def torque_hack_steer_deltas(v_ego_raw: float) -> tuple[int, int]:
+  # rounded down, so the blend never ramps faster than its breakpoints
+  return (int(np.interp(v_ego_raw, TORQUE_HACK_STEER_MAX_BP, TORQUE_HACK_STEER_DELTA_UP_V)),
+          int(np.interp(v_ego_raw, TORQUE_HACK_STEER_MAX_BP, TORQUE_HACK_STEER_DELTA_DOWN_V)))
 
 
 def torque_hack_steer_max_ratio(v_ego_raw: float) -> float:
@@ -52,9 +66,9 @@ class CarControllerParams:
       self.STEER_MAX = torque_hack_steer_max(vEgoRaw)
       self.STEER_DRIVER_ALLOWANCE = 350
       self.STEER_THRESHOLD = 350
-      # stock's ramp rates at every speed (the hack's low speed ramp of 10 let the torque swing back and forth in hard turns)
-      self.STEER_DELTA_UP = 2
-      self.STEER_DELTA_DOWN = 3
+      # faster than stock below 11 m/s, for tight turns; stock's from 11 m/s (the hack's original low speed ramp of 10, with
+      # the ceiling as the torque scale, let the torque swing back and forth in hard turns)
+      self.STEER_DELTA_UP, self.STEER_DELTA_DOWN = torque_hack_steer_deltas(vEgoRaw)
       self.STEER_DRIVER_MULTIPLIER = 2
     elif CP.carFingerprint in CANFD_CAR:
       self.STEER_MAX = 270
